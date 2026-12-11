@@ -1,0 +1,8 @@
+syntax = "proto3";
+package example.v1;
+
+message Envelope {
+  reserved 2;
+  reserved "unpublished_draft";
+  string stable_id = 1;
+}

@@ -1,0 +1,4 @@
+/slopcheck
+/slopcheck.exe
+__pycache__/
+*.py[cod]
