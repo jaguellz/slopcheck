@@ -26,12 +26,22 @@ var ruleCases = []ruleCase{
 	{name: "domainconstant", flags: map[string]string{"types": "domainconstant.State"}, quiet: true},
 	{name: "forbiddenapi", flags: map[string]string{"symbols": "actions.External,actions.Client.Fetch"}, quiet: true},
 	{name: "handlercomplexity", flags: map[string]string{"symbols": "handlercomplexity.TooComplex,handlercomplexity.AtLimit", "limit": "2"}, quiet: true},
+	{name: "dbcallinloop", flags: map[string]string{"symbols": "actions.Client.Fetch,actions.Load"}, quiet: true},
+	{name: "mixedclientaccess", flags: map[string]string{
+		"wrappers": "mixedclientaccess.LoadOrder,mixedclientaccess.LoadItem",
+		"raw":      "mixedclientaccess.Orders.Fetch,mixedclientaccess.Items.Fetch",
+	}, quiet: true},
+	{name: "redundantrequestvalidation", flags: map[string]string{
+		"handlers":   "redundantrequestvalidation.Handler.HandleMethod,redundantrequestvalidation.HandleFunction,redundantrequestvalidation.HandleTestFile",
+		"validators": "redundantrequestvalidation.Request.Validate,redundantrequestvalidation.Validate",
+	}, quiet: true},
 	{name: "testassertself", flags: map[string]string{"symbols": "actions.Equal"}, quiet: true},
 	{name: "testfixtureerror"},
 	{name: "testsetupcomplexity", flags: map[string]string{"limit": "2"}},
 	{name: "testduplicate"},
 	{name: "testlifecycle", flags: map[string]string{"trigger": "actions.Begin", "required": "actions.End"}, quiet: true},
 	{name: "testforbiddenapi", flags: map[string]string{"symbols": "actions.External"}, quiet: true},
+	{name: "testmanualparallelism"},
 }
 
 func TestAnalyzerRegistry(t *testing.T) {
@@ -92,6 +102,44 @@ func TestConfigOnlyRulesQuiet(t *testing.T) {
 			// The same positive fixture without rule configuration would contain
 			// no expected diagnostics, including when a rule has a default limit.
 			analysistest.Run(t, analysistest.TestData(), a, "quiet")
+		})
+	}
+}
+
+func TestMixedClientAccessConfig(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		wrappers string
+		raw      string
+		wantErr  bool
+	}{
+		{name: "both unset"},
+		{name: "wrappers only", wrappers: "fixture.LoadOrder", wantErr: true},
+		{name: "raw only", raw: "fixture.Orders.Fetch", wantErr: true},
+		{name: "unequal lists", wrappers: "fixture.LoadOrder", raw: "fixture.Orders.Fetch,fixture.Items.Fetch", wantErr: true},
+		{name: "empty wrapper", wrappers: "fixture.LoadOrder, ", raw: "fixture.Orders.Fetch,fixture.Items.Fetch", wantErr: true},
+		{name: "empty raw", wrappers: "fixture.LoadOrder,fixture.LoadItem", raw: ",fixture.Items.Fetch", wantErr: true},
+		{name: "duplicate pair", wrappers: "fixture.LoadOrder,fixture.LoadOrder", raw: "fixture.Orders.Fetch,fixture.Orders.Fetch", wantErr: true},
+		{name: "shared members of distinct pairs", wrappers: "fixture.LoadOrder,fixture.LoadOrder,fixture.LoadItem", raw: "fixture.Orders.Fetch,fixture.Items.Fetch,fixture.Items.Fetch"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			a := byName(t, analyzers.All())["mixedclientaccess"]
+			if a == nil {
+				t.Fatal("All(): missing analyzer mixedclientaccess")
+			}
+			for flag, value := range map[string]string{"wrappers": tc.wrappers, "raw": tc.raw} {
+				if err := a.Flags.Set(flag, value); err != nil {
+					t.Fatalf("mixedclientaccess.Flags.Set(%q, %q): %v", flag, value, err)
+				}
+			}
+			if _, err := a.Run(&analysis.Pass{}); (err != nil) != tc.wantErr {
+				t.Errorf("mixedclientaccess.Run() error = %v, want error: %t", err, tc.wantErr)
+			}
 		})
 	}
 }

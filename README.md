@@ -46,6 +46,9 @@ Production rules report in source files other than `_test.go`; test rules report
 | `redundantcheck` | Immediately nested `if` as the outer body's first statement, with no inner initializer and an identical simple Boolean identifier, negated Boolean identifier, or identifier comparison with the predeclared `nil`. Identifiers must resolve to the same objects; nil comparison direction may be swapped. | None |
 | `duplicatevalidation` | Repeated calls to configured validation symbols in the same block, using identical simple argument identifiers or literal spellings. | `symbols` |
 | `repeatedfetch` | The same narrow call pattern for configured data-fetch symbols. | `symbols` |
+| `dbcallinloop` | Once per configured database call inside a `for` or `range` body. A function literal starts its own loop context. | `symbols` |
+| `mixedclientaccess` | Direct calls to both members of a configured wrapper/raw pair in the same function or method body. Reports the second distinct access once per pair and excludes nested function literals. | `wrappers`, `raw` |
+| `redundantrequestvalidation` | Configured handler calls a configured validator directly on its own named parameter, as `req.Validate()` or `Validate(req)`. Matches the parameter's declaration and excludes nested function literals. | `handlers`, `validators` |
 | `txexternalcall` | Configured external call lexically in an inline function argument of a configured transaction call, excluding deeper anonymous function bodies. | `transactions`, `external` |
 | `domainconstant` | Direct string literal assigned to or explicitly converted to a configured named string type when a package-level constant of that same type and value exists in the defining or current package. Only accessible exported constants from the defining package are considered when it differs from the current package. Constant declarations are excluded. | `types` |
 | `forbiddenapi` | Direct invocation of an explicitly configured function or method symbol. | `symbols` |
@@ -54,14 +57,17 @@ Production rules report in source files other than `_test.go`; test rules report
 | `testfixtureerror` | Explicit assignment of a call's result to `_` in a test file when the discarded result type is assignable to `error`; supports single and tuple result assignments and variable declarations. | None |
 | `testsetupcomplexity` | Test function with control-flow nesting exceeding the configured limit. Counts nested `if`, `for`, `range`, `switch`, type switch and `select`; nested anonymous functions are excluded. | `limit` (default 2) |
 | `testduplicate` | The same formatted body in distinct test functions with at least three top-level statements. Reports the later declaration. | None |
+| `testmanualparallelism` | A `go func() { … }()` statement directly in a `for` or `range` body of a test function or its literal `testing.T.Run` callback. The launched literal must call a `testing.T` method and `sync.WaitGroup.Done` in its own body. Reports at `go`. | None |
 | `testlifecycle` | Test function contains a configured trigger call but no call to any configured required lifecycle symbol in its body (including nested literals). | `trigger`, `required` |
 | `testforbiddenapi` | Direct invocation of an explicitly configured function or method symbol in a test file. | `symbols` |
 
-A test function means a standalone Go test entry point (`Test...`, one `*testing.T` parameter, no results, no type parameters). The other test rules also inspect helper functions and package initialization in `_test.go` files.
+A test function means a standalone Go test entry point (`Test...`, one `*testing.T` parameter, no results, no type parameters). `testassertself`, `testfixtureerror`, and `testforbiddenapi` also inspect helper functions and package initialization in `_test.go` files.
 
 ## Configuration
 
-The standard driver prefixes rule flags with their analyzer name. All lists are comma-separated, with surrounding whitespace ignored. Unconfigured symbol-dependent rules are inactive. Rules requiring two symbol lists are inactive unless both are nonempty. The limits report only when strictly exceeded.
+The standard driver prefixes rule flags with their analyzer name. All lists are comma-separated, with surrounding whitespace ignored. Unconfigured symbol-dependent rules are inactive. Rules with two symbol lists require both to enable matching. The limits report only when strictly exceeded.
+
+`mixedclientaccess` pairs wrapper and raw symbols by list position. Supply both lists with the same number of entries. A missing list, an empty entry or a repeated pair yields an analyzer error. Both empty flag values leave the rule inactive.
 
 Configure exact Go declaration identities, not import aliases, bare spellings, glob patterns, prefixes, or substring matches. Use:
 
@@ -75,6 +81,11 @@ Example invocation (illustrative declaration names; substitute your actual packa
 slopcheck \
   -duplicatevalidation.symbols=example.com/project/validation.Check \
   -repeatedfetch.symbols=example.com/project/store.Repository.Get \
+  -dbcallinloop.symbols=example.com/project/store.Repository.Get \
+  -mixedclientaccess.wrappers=example.com/project/backend.Wrapper.Fetch \
+  -mixedclientaccess.raw=example.com/project/backend.Client.Fetch \
+  -redundantrequestvalidation.handlers=example.com/project/api.Handler.Handle \
+  -redundantrequestvalidation.validators=example.com/project/api.Request.Validate \
   -txexternalcall.transactions=example.com/project/store.WithTx \
   -txexternalcall.external=example.com/project/backend.Client.Fetch \
   -domainconstant.types=example.com/project/model.Status \
@@ -89,10 +100,14 @@ slopcheck \
   ./...
 ```
 
+Add `-json` to capture these diagnostics for the [static diagnostic delta](report/README.md). Normalize the base and current captures with the same check list, flags, package scope and tool version. Include each enabled analyzer in the normalizer's `--check` flags. An analyzer configuration error makes the capture incomplete.
+
 ## Limits and review guidance
 
 - All Go analyzer findings are advisory, including rules with explicit policy configuration. No rule emits a suggested fix. There is no service-specific default symbol catalogue.
 - Repeated calls compare only direct block expressions, assignment and declaration initializers, returns, and immediate `if` initializers/conditions. They do not cross nested blocks, callbacks or distinct receivers, and generic calls must have identical actual type arguments. Arguments must be identifiers resolving to the same typed objects or identical literal spellings; matched method receivers must be the same identifier or simple field-selector chain. A repeated call may be intentional; the check does not model mutation, side effects, retries, invalidation, distinct events, or required multiplicity.
+- Database, mixed client access and request validation findings use typed declaration identities and lexical call sites. Database findings leave batching and required call frequency for review. Client findings can combine calls in different branches and ignore access through function values. Request validation findings leave middleware guarantees for review and recognize direct parameter use only.
+- Manual test parallelism looks for both typed calls in the launched literal, including deferred `Done` calls. Helper calls and nested literals do not supply that evidence. `t.Parallel()` subtests without the goroutine pattern stay quiet.
 - Wrapper and use-count rules do not account for reflection, external references outside the package, generated registration, build variants, or the design value of abstractions. Duplicate-body rules use normalized source formatting rather than proving semantic equivalence or renaming variables.
 - Transaction, lifecycle and forbidden-API rules do not follow function values, indirect calls or interprocedural call graphs. Transactions are recognized through literal callback arguments only. Lifecycle detection is lexical presence, not ordering, frequency, reachability or cleanup on every path. An absent finding does not establish safety or correctness.
 - Domain constant matching covers explicit conversions, assignment statements and variable declarations with direct string literals, not arbitrary expression flows, returns, function arguments, composite literal fields or computed strings. Existing matching constants must already have that exact named type; the tool never invents a domain value.

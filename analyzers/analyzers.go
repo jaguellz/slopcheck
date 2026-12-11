@@ -11,6 +11,8 @@ import (
 	"golang.org/x/tools/go/types/typeutil"
 )
 
+const testingTName = "testing.T"
+
 func All() []*analysis.Analyzer {
 	return []*analysis.Analyzer{
 		analyzer("trivialwrapper", "report unexported functions that only forward their arguments", runTrivialWrapper),
@@ -20,6 +22,9 @@ func All() []*analysis.Analyzer {
 		analyzer("redundantcheck", "report identical immediately nested simple conditions", runRedundantCheck),
 		repeatedCallAnalyzer("duplicatevalidation", "report repeated configured validation calls"),
 		repeatedCallAnalyzer("repeatedfetch", "report repeated configured fetch calls"),
+		dbCallInLoopAnalyzer(),
+		mixedClientAccessAnalyzer(),
+		redundantRequestValidationAnalyzer(),
 		transactionAnalyzer(),
 		domainAnalyzer(),
 		forbiddenAnalyzer("forbiddenapi", false),
@@ -28,6 +33,7 @@ func All() []*analysis.Analyzer {
 		analyzer("testfixtureerror", "report explicit discards of error results in test files", runFixtureError),
 		testSetupAnalyzer(),
 		analyzer("testduplicate", "report identical nontrivial test bodies", runTestDuplicate),
+		analyzer("testmanualparallelism", "report manual test goroutines launched directly in loop bodies", runTestManualParallelism),
 		testLifecycleAnalyzer(),
 		forbiddenAnalyzer("testforbiddenapi", true),
 	}
@@ -80,7 +86,7 @@ func isTestFunction(pass *analysis.Pass, fn *ast.FuncDecl) bool {
 		return false
 	}
 	named, ok := types.Unalias(ptr.Elem()).(*types.Named)
-	return ok && objectName(named.Obj()) == "testing.T"
+	return ok && objectName(named.Obj()) == testingTName
 }
 
 func symbolSet(value string) map[string]bool {
@@ -105,16 +111,23 @@ func functionName(fn *types.Func) string {
 		return ""
 	}
 	if recv := fn.Signature().Recv(); recv != nil {
-		typ := types.Unalias(recv.Type())
-		if ptr, ok := typ.(*types.Pointer); ok {
-			typ = types.Unalias(ptr.Elem())
-		}
-		if named, ok := typ.(*types.Named); ok {
-			return objectName(named.Obj()) + "." + fn.Name()
+		if name := receiverTypeName(recv.Type()); name != "" {
+			return name + "." + fn.Name()
 		}
 		return ""
 	}
 	return objectName(fn)
+}
+
+func receiverTypeName(typ types.Type) string {
+	typ = types.Unalias(typ)
+	if ptr, ok := typ.(*types.Pointer); ok {
+		typ = types.Unalias(ptr.Elem())
+	}
+	if named, ok := typ.(*types.Named); ok {
+		return objectName(named.Obj())
+	}
+	return ""
 }
 
 func matchesFunction(symbols map[string]bool, fn *types.Func) bool {
