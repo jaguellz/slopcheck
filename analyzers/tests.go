@@ -9,6 +9,61 @@ import (
 
 const defaultTestNestingLimit = 2
 
+func runTestManualParallelism(pass *analysis.Pass) (any, error) {
+	testFunctions(pass, func(fn *ast.FuncDecl) {
+		inspectTestLoops(pass, fn.Body)
+	})
+	return nil, nil
+}
+
+func inspectTestLoops(pass *analysis.Pass, body *ast.BlockStmt) {
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ForStmt:
+			reportManualTestGoroutines(pass, n.Body)
+		case *ast.RangeStmt:
+			reportManualTestGoroutines(pass, n.Body)
+		case *ast.CallExpr:
+			if functionName(callFunction(pass, n)) == testingTName+".Run" {
+				if subtest, ok := ast.Unparen(n.Args[len(n.Args)-1]).(*ast.FuncLit); ok {
+					inspectTestLoops(pass, subtest.Body)
+				}
+			}
+		}
+		return true
+	})
+}
+
+func reportManualTestGoroutines(pass *analysis.Pass, body *ast.BlockStmt) {
+	for _, stmt := range body.List {
+		launch, ok := stmt.(*ast.GoStmt)
+		if !ok {
+			continue
+		}
+		if literal, ok := ast.Unparen(launch.Call.Fun).(*ast.FuncLit); ok && isManualTestGoroutine(pass, literal.Body) {
+			pass.Reportf(launch.Pos(), "manual test parallelism: loop launches a goroutine that calls testing.T and sync.WaitGroup.Done")
+		}
+	}
+}
+
+func isManualTestGoroutine(pass *analysis.Pass, body *ast.BlockStmt) bool {
+	var testingMethod, done bool
+	inspectDirectCalls(body, func(call *ast.CallExpr) {
+		if functionName(callFunction(pass, call)) == "sync.WaitGroup.Done" {
+			done = true
+		}
+		if selector, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
+			selection := pass.TypesInfo.Selections[selector]
+			if selection != nil && selection.Kind() != types.FieldVal && receiverTypeName(selection.Recv()) == testingTName {
+				testingMethod = true
+			}
+		}
+	})
+	return testingMethod && done
+}
+
 func assertSelfAnalyzer() *analysis.Analyzer {
 	var config string
 	a := analyzer("testassertself", "report configured assertion calls comparing an expression with itself", func(pass *analysis.Pass) (any, error) {
