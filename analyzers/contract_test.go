@@ -122,6 +122,7 @@ func TestMixedClientAccessConfig(t *testing.T) {
 		{name: "empty wrapper", wrappers: "fixture.LoadOrder, ", raw: "fixture.Orders.Fetch,fixture.Items.Fetch", wantErr: true},
 		{name: "empty raw", wrappers: "fixture.LoadOrder,fixture.LoadItem", raw: ",fixture.Items.Fetch", wantErr: true},
 		{name: "duplicate pair", wrappers: "fixture.LoadOrder,fixture.LoadOrder", raw: "fixture.Orders.Fetch,fixture.Orders.Fetch", wantErr: true},
+		{name: "identical symbols after trimming", wrappers: " fixture.LoadOrder", raw: "fixture.LoadOrder ", wantErr: true},
 		{name: "shared members of distinct pairs", wrappers: "fixture.LoadOrder,fixture.LoadOrder,fixture.LoadItem", raw: "fixture.Orders.Fetch,fixture.Items.Fetch,fixture.Items.Fetch"},
 	}
 	for _, tc := range cases {

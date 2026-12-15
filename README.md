@@ -47,7 +47,7 @@ Production rules report in source files other than `_test.go`; test rules report
 | `duplicatevalidation` | Repeated calls to configured validation symbols in the same block, using identical simple argument identifiers or literal spellings. | `symbols` |
 | `repeatedfetch` | The same narrow call pattern for configured data-fetch symbols. | `symbols` |
 | `dbcallinloop` | Once per configured database call inside a `for` or `range` body. A function literal starts its own loop context. | `symbols` |
-| `mixedclientaccess` | Direct calls to both members of a configured wrapper/raw pair in the same function or method body. Reports the second distinct access once per pair and excludes nested function literals. | `wrappers`, `raw` |
+| `mixedclientaccess` | Direct calls to both members of a configured wrapper/raw pair in the same function or method body, including a function literal used directly as a package-level variable initializer. Reports the second distinct access once per pair in each body and excludes nested function literals. | `wrappers`, `raw` |
 | `redundantrequestvalidation` | Configured handler calls a configured validator directly on its own named parameter, as `req.Validate()` or `Validate(req)`. Matches the parameter's declaration and excludes nested function literals. | `handlers`, `validators` |
 | `txexternalcall` | Configured external call lexically in an inline function argument of a configured transaction call, excluding deeper anonymous function bodies. | `transactions`, `external` |
 | `domainconstant` | Direct string literal assigned to or explicitly converted to a configured named string type when a package-level constant of that same type and value exists in the defining or current package. Only accessible exported constants from the defining package are considered when it differs from the current package. Constant declarations are excluded. | `types` |
@@ -67,7 +67,7 @@ A test function means a standalone Go test entry point (`Test...`, one `*testing
 
 The standard driver prefixes rule flags with their analyzer name. All lists are comma-separated, with surrounding whitespace ignored. Unconfigured symbol-dependent rules are inactive. Rules with two symbol lists require both to enable matching. The limits report only when strictly exceeded.
 
-`mixedclientaccess` pairs wrapper and raw symbols by list position. Supply both lists with the same number of entries. A missing list, an empty entry or a repeated pair yields an analyzer error. Both empty flag values leave the rule inactive.
+`mixedclientaccess` pairs wrapper and raw symbols by list position. Supply both lists with the same number of entries. A missing list, an empty entry, a pair with identical trimmed symbols or a repeated pair yields an analyzer error. Both empty flag values leave the rule inactive.
 
 Configure exact Go declaration identities, not import aliases, bare spellings, glob patterns, prefixes, or substring matches. Use:
 

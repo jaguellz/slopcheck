@@ -3,6 +3,7 @@ package analyzers
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
 	"go/types"
 	"strings"
 
@@ -71,6 +72,9 @@ func parseClientPairs(wrappers, raw string) ([]clientPair, error) {
 		if pair.wrapper == "" || pair.raw == "" {
 			return nil, fmt.Errorf("mixedclientaccess pair %d requires a wrapper and a raw symbol", i+1)
 		}
+		if pair.wrapper == pair.raw {
+			return nil, fmt.Errorf("mixedclientaccess pair %d requires distinct wrapper and raw symbols", i+1)
+		}
 		if seen[pair] {
 			return nil, fmt.Errorf("mixedclientaccess pair %d duplicates an earlier pair", i+1)
 		}
@@ -87,8 +91,26 @@ func mixedClientAccessAnalyzer() *analysis.Analyzer {
 		if err != nil || len(pairs) == 0 {
 			return nil, err
 		}
-		functions(pass, false, func(fn *ast.FuncDecl) {
-			reportMixedClientAccess(pass, fn.Body, pairs)
+		matchingFiles(pass, false, func(file *ast.File) {
+			for _, declaration := range file.Decls {
+				switch declaration := declaration.(type) {
+				case *ast.FuncDecl:
+					if declaration.Body != nil {
+						reportMixedClientAccess(pass, declaration.Body, pairs)
+					}
+				case *ast.GenDecl:
+					if declaration.Tok != token.VAR {
+						continue
+					}
+					for _, spec := range declaration.Specs {
+						for _, value := range spec.(*ast.ValueSpec).Values {
+							if literal, ok := ast.Unparen(value).(*ast.FuncLit); ok {
+								reportMixedClientAccess(pass, literal.Body, pairs)
+							}
+						}
+					}
+				}
+			}
 		})
 		return nil, nil
 	})
