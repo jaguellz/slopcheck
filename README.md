@@ -46,10 +46,12 @@ Production rules report in source files other than `_test.go`; test rules report
 | `redundantcheck` | Immediately nested `if` as the outer body's first statement, with no inner initializer and an identical simple Boolean identifier, negated Boolean identifier, or identifier comparison with the predeclared `nil`. Identifiers must resolve to the same objects; nil comparison direction may be swapped. | None |
 | `duplicatevalidation` | Repeated calls to configured validation symbols in the same block, using identical simple argument identifiers or literal spellings. | `symbols` |
 | `repeatedfetch` | The same narrow call pattern for configured data-fetch symbols. | `symbols` |
+| `repeatedread` | Repeated configured read with the same receiver and simple arguments, including a read reached through one direct same-package method call. Reports the later read or the helper invocation. | `reads`, optional `barriers` |
 | `dbcallinloop` | Once per configured database call inside a `for` or `range` body. A function literal starts its own loop context. | `symbols` |
 | `mixedclientaccess` | Direct calls to both members of a configured wrapper/raw pair in the same function or method body, including a function literal used directly as a package-level variable initializer. Reports the second distinct access once per pair in each body and excludes nested function literals. | `wrappers`, `raw` |
 | `redundantrequestvalidation` | Configured handler calls a configured validator directly on its own named parameter, as `req.Validate()` or `Validate(req)`. Matches the parameter's declaration and excludes nested function literals. | `handlers`, `validators` |
 | `txexternalcall` | Configured external call lexically in an inline function argument of a configured transaction call, excluding deeper anonymous function bodies. | `transactions`, `external` |
+| `lockexternalcall` | Configured synchronous external call after `sync.Mutex.Lock` or `sync.RWMutex.Lock` in the same block, before a matching unlock. | `symbols` |
 | `domainconstant` | Direct string literal assigned to or explicitly converted to a configured named string type when a package-level constant of that same type and value exists in the defining or current package. Only accessible exported constants from the defining package are considered when it differs from the current package. Constant declarations are excluded. | `types` |
 | `forbiddenapi` | Direct invocation of an explicitly configured function or method symbol. | `symbols` |
 | `handlercomplexity` | Configured function or method with more than the configured number of branches. Each `if`, `for`, `range`, non-default switch case, or non-default select clause counts once; nested anonymous functions are excluded. | `symbols`, `limit` (default 5) |
@@ -65,7 +67,7 @@ A test function means a standalone Go test entry point (`Test...`, one `*testing
 
 ## Configuration
 
-The standard driver prefixes rule flags with their analyzer name. All lists are comma-separated, with surrounding whitespace ignored. Unconfigured symbol-dependent rules are inactive. Rules with two symbol lists require both to enable matching. The limits report only when strictly exceeded.
+The standard driver prefixes rule flags with their analyzer name. All lists are comma-separated, with surrounding whitespace ignored. Unconfigured symbol-dependent rules are inactive. Rules with two symbol lists require both except for `repeatedread`, which needs only `reads`. The limits report only when strictly exceeded.
 
 `mixedclientaccess` pairs wrapper and raw symbols by list position. Supply both lists with the same number of entries. A missing list, an empty entry, a pair with identical trimmed symbols or a repeated pair yields an analyzer error. Both empty flag values leave the rule inactive.
 
@@ -81,6 +83,9 @@ Example invocation (illustrative declaration names; substitute your actual packa
 slopcheck \
   -duplicatevalidation.symbols=example.com/project/validation.Check \
   -repeatedfetch.symbols=example.com/project/store.Repository.Get \
+  -repeatedread.reads=example.com/project/store.Repository.Get \
+  -repeatedread.barriers=example.com/project/store.Repository.Save,sync.Mutex.Lock,sync.Mutex.Unlock \
+  -lockexternalcall.symbols=example.com/project/backend.Client.Fetch \
   -dbcallinloop.symbols=example.com/project/store.Repository.Get \
   -mixedclientaccess.wrappers=example.com/project/backend.Wrapper.Fetch \
   -mixedclientaccess.raw=example.com/project/backend.Client.Fetch \
@@ -105,7 +110,10 @@ Add `-json` to capture these diagnostics for the [static diagnostic delta](repor
 ## Limits and review guidance
 
 - All Go analyzer findings are advisory, including rules with explicit policy configuration. No rule emits a suggested fix. There is no service-specific default symbol catalogue.
-- Repeated calls compare only direct block expressions, assignment and declaration initializers, returns, and immediate `if` initializers/conditions. They do not cross nested blocks, callbacks or distinct receivers, and generic calls must have identical actual type arguments. Arguments must be identifiers resolving to the same typed objects or identical literal spellings; matched method receivers must be the same identifier or simple field-selector chain. A repeated call may be intentional; the check does not model mutation, side effects, retries, invalidation, distinct events, or required multiplicity.
+- `duplicatevalidation` and `repeatedfetch` compare only direct block expressions, assignment and declaration initializers, returns, and immediate `if` initializers/conditions. They do not cross nested blocks, callbacks or distinct receivers, and generic calls must have identical actual type arguments. Arguments must be identifiers resolving to the same typed objects or identical literal spellings; matched method receivers must be the same identifier or simple field-selector chain. A repeated call may be intentional; the check does not model mutation, side effects, retries, invalidation, distinct events, or required multiplicity.
+- `repeatedread` compares the typed callee, receiver and all simple arguments, including field chains and context arguments. Earlier reads carry into `if` and `switch` branches independently. A direct read in the caller can match a later read inside one directly called same-package method that forwards its parameters. Reads from the method do not propagate back to the caller. The rule skips generic calls and reads in `if` initializers.
+- Retry guards cover a retry in an error branch and a retry after a terminating success branch such as `if err == nil { return result }`. Other retry patterns may still produce findings. Barriers are opt-in. Configure writes or synchronization calls in `repeatedread.barriers` to clear prior reads. To clear reads on both mutex operations, list both `sync.Mutex.Lock` and `sync.Mutex.Unlock` explicitly. A finding neither proves that reuse is safe nor establishes a SQL query count. Check freshness and side effects before reusing data.
+- `lockexternalcall` tracks mutex identifiers and field chains. It checks expression statements, assignments, returns and the right side of an `if` initializer assignment, such as `if err := client.Set(ctx, key); err != nil { … }`. A deferred unlock keeps the lock active. A possible matching unlock in a nested statement ends tracking. Each block starts independently, including a goroutine literal with its own lock. The rule skips external calls in `go` and `defer` statements and does not resolve aliases, helper calls, read locks or control-flow paths.
 - Database, mixed client access and request validation findings use typed declaration identities and lexical call sites. Database findings leave batching and required call frequency for review. Client findings can combine calls in different branches and ignore access through function values. Request validation findings leave middleware guarantees for review and recognize direct parameter use only.
 - Manual test parallelism looks for both typed calls in the launched literal, including deferred `Done` calls. Helper calls and nested literals do not supply that evidence. `t.Parallel()` subtests without the goroutine pattern stay quiet.
 - Wrapper and use-count rules do not account for reflection, external references outside the package, generated registration, build variants, or the design value of abstractions. Duplicate-body rules use normalized source formatting rather than proving semantic equivalence or renaming variables.

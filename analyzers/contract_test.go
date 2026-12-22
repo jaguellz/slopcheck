@@ -22,6 +22,11 @@ var ruleCases = []ruleCase{
 	{name: "redundantcheck"},
 	{name: "duplicatevalidation", flags: map[string]string{"symbols": "actions.Validate,actions.ValidateTyped"}, quiet: true},
 	{name: "repeatedfetch", flags: map[string]string{"symbols": "actions.Client.Fetch,actions.Load"}, quiet: true},
+	{name: "repeatedread", flags: map[string]string{
+		"reads":    "repeatedread.Repository.List,repeatedread.Repository.Project,actions.Client.Fetch",
+		"barriers": "repeatedread.Repository.Save,actions.Begin,sync.Mutex.Lock,sync.Mutex.Unlock",
+	}, quiet: true},
+	{name: "lockexternalcall", flags: map[string]string{"symbols": "actions.External,actions.Client.Fetch,lockexternalcall.Client.Set"}, quiet: true},
 	{name: "txexternalcall", flags: map[string]string{"transactions": "actions.InTransaction", "external": "actions.External"}, quiet: true},
 	{name: "domainconstant", flags: map[string]string{"types": "domainconstant.State"}, quiet: true},
 	{name: "forbiddenapi", flags: map[string]string{"symbols": "actions.External,actions.Client.Fetch"}, quiet: true},
