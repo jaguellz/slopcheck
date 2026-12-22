@@ -8,12 +8,19 @@ import (
 	"golang.org/x/tools/go/analysis/multichecker"
 
 	"github.com/jaguellz/slopcheck/analyzers"
+	"github.com/jaguellz/slopcheck/internal/graph"
 	"github.com/jaguellz/slopcheck/protoreserved"
 )
 
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "graph":
+			if err := graph.Run(os.Args[2:], os.Stdout); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
 		case "proto-reserved":
 			os.Exit(protoreserved.Run(os.Args[2:], os.Stdout, os.Stderr))
 		case "version":
